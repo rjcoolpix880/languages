@@ -1,5 +1,5 @@
 // Turns Census bulk files into small per-degree map tiles that the site loads on demand.
-// Usage: node scripts/build-data.mjs <raw-folder> <zip|tract|detail>   (see README for the files needed)
+// Usage: node scripts/build-data.mjs <raw-folder> <zip|tract|detail|age>   (see README for the files needed)
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -110,4 +110,42 @@ async function areas(kind) {
   console.log(kind, { shapes, tableRows: rows.size, used, noData, noPuma, cells: cells.size, MB: +(bytes / 1e6).toFixed(1), maxMB: +(max / 1e6).toFixed(2) });
 }
 
-await (job === 'detail' ? detail() : areas(job));
+// B01001 lists 23 age bands for men (_003 to _025), then the same bands for women (24 later).
+// Seven groups: under 5, 5-17, 18-29, 30-44, 45-64, 65-79, 80+
+const AGE_BANDS = [[3, 3], [4, 6], [7, 11], [12, 14], [15, 19], [20, 23], [24, 25]];
+
+function ageOf(c) {
+  const e = [], o = [];
+  for (const [from, to] of AGE_BANDS) {
+    let sum = 0, sq = 0, zero = 0;
+    for (let v = from; v <= to; v++) for (const col of [est(v), est(v + 24)]) {
+      const n = num(c[col]) ?? 0, m = num(c[col + 1]) ?? 0;
+      sum += n;
+      if (n) sq += m * m; else zero = Math.max(zero, m);
+    }
+    e.push(sum); o.push(Math.round(Math.sqrt(sq + zero * zero)));
+  }
+  const n = num(c[est(1)]) ?? 0;
+  if (e.reduce((a, b) => a + b, 0) !== n) throw new Error(`${c[0]}: age groups do not add up to the total`);
+  return { n, m: num(c[est(1) + 1]), e, o };
+}
+
+// Uses the same tiles as the maps, so run it after zip and tract
+async function age() {
+  fs.writeFileSync(path.join(OUT, 'us-age.json'), JSON.stringify(ageOf((await readTable('b01001', '0100000US')).values().next().value)));
+  for (const kind of ['zip', 'tract']) {
+    const rows = await readTable('b01001', SHP[kind][1]), dir = path.join(OUT, 'age', kind), seen = new Set();
+    fs.mkdirSync(dir, { recursive: true });
+    for (const file of fs.readdirSync(path.join(OUT, kind))) {
+      const ids = [...fs.readFileSync(path.join(OUT, kind, file), 'utf8').matchAll(/"id":"(\d+)"/g)].map(m => m[1]);
+      fs.writeFileSync(path.join(dir, file), JSON.stringify(Object.fromEntries(ids.map(id => {
+        if (!rows.has(id)) throw new Error(`No age data for ${kind} ${id}`);
+        seen.add(id);
+        return [id, ageOf(rows.get(id))];
+      }))));
+    }
+    console.log('age', kind, seen.size, 'areas');
+  }
+}
+
+await (job === 'detail' ? detail() : job === 'age' ? age() : areas(job));

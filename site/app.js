@@ -3,7 +3,7 @@ const { turf, topojson } = window;
 
 // ---------- Languages: C16001 columns, in table order ----------
 const LANGS = [
-  { key: 'english', name: 'English only', short: 'English', color: '#d9d9d9' },
+  { key: 'english', name: 'English only', short: 'English', color: '#c4c4c4' },
   { key: 'spanish', name: 'Spanish', color: '#257de0' },
   { key: 'french', name: 'French, Haitian or Cajun', color: '#6a4ce2', inside: ['French (incl. Cajun)', 'Haitian'] },
   { key: 'german', name: 'German or other West Germanic', color: '#4fa8d8', inside: ['German', 'Yiddish, Pennsylvania Dutch or similar'] },
@@ -21,7 +21,28 @@ const LANGS = [
 const RING = ['english', 'spanish', 'chinese', 'vietnamese', 'french', 'korean', 'arabic', 'tagalog', 'slavic', 'indo', 'german', 'asian', 'other'].map(k => LANGS.findIndex(l => l.key === k));
 const LIMIT = 0.05;       // LEED: "more than 5%"
 const MIN_OVERLAP = 0.1;  // see the method note
-const SOURCE = 'U.S. Census Bureau, American Community Survey 5-year estimates, 2020–2024, table C16001';
+const ACS = 'U.S. Census Bureau, American Community Survey 5-year estimates, 2020–2024, table';
+
+// ---------- Ages: groups built from B01001 by scripts/build-data.mjs, in the same order ----------
+// Children are warm, working ages gray and older adults violet, so both ends stand out in a small pie
+const AGES = [
+  { name: 'Under 5', color: '#d9541e' }, { name: '5 to 17', color: '#f7a072' },
+  { name: '18 to 29', color: '#d4d4d4' }, { name: '30 to 44', color: '#b0b0b0' }, { name: '45 to 64', color: '#8a8a8a' },
+  { name: '65 to 79', color: '#a393f0' }, { name: '80 and over', color: '#5a3bd0' },
+];
+const VIEWS = {
+  lang: {
+    items: LANGS, ring: RING, data: p => p, base: 'people aged 5+', column: 'Spoken at home', source: `${ACS} C16001`, file: 'signage-languages.csv',
+    title: 'Signage languages', report: 'Signage languages for LEED v5',
+    intro: 'Find the languages spoken by more than 5% of the people around your site, for the LEED v5 Accessibility and Inclusion credit.',
+  },
+  age: {
+    items: AGES, ring: AGES.map((_, i) => i), data: p => p.age, base: 'people', column: 'Age', source: `${ACS} B01001`, file: 'age-groups.csv',
+    title: 'Age groups', report: 'Age groups around the site',
+    intro: 'See how many children and older adults live around your site, to inform design choices such as restrooms, seating and wayfinding.',
+  },
+};
+const view = () => VIEWS[state.view];
 const UNIT = { zip: ['ZIP code', 'ZIP codes'], tract: ['census tract', 'census tracts'] };
 
 const $ = id => document.getElementById(id);
@@ -33,18 +54,21 @@ const pctExact = v => (v !== LIMIT && pct(v) === '5.0%' ? (v * 100).toFixed(3) +
 const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1);
 const areaName = id => state.unit === 'zip' ? id : `${+id.slice(5, 9)}${id.slice(9) === '00' ? '' : '.' + id.slice(9)}`;
 
-const state = { mode: 'radius', unit: 'zip', site: null, label: '', radius: 2, drawn: null, overrides: new Map(), selected: [], result: null };
+const state = { view: 'lang', english: false, mode: 'radius', unit: 'tract', site: null, label: '', radius: 2, drawn: null, overrides: new Map(), selected: [], result: null };
 const store = { zip: new Map(), tract: new Map() };
 const cellSets = {}, cellLoads = new Map();
-let pumas = null;
+let pumas = null, usAge = null;
 
-$('method').innerHTML = `
-  <p>Languages come from ${SOURCE}: language spoken at home, people aged 5 and over. It is the newest set published for ZIP codes and tracts.</p>
+const methodText = () => `${state.view === 'lang' ? `
+  <p>Languages come from ${view().source}: language spoken at home, people aged 5 and over.</p>` : `
+  <p>Ages come from ${view().source}: everyone living in the area, both sexes combined. The total is higher than in the Languages view, which leaves out children under 5.</p>
+  <p>These are residents. People who work in or visit the area are not counted.</p>`}
   <p>An area counts, whole, when at least 10% of it is inside your catchment, or when it covers at least 10% of the catchment. Click any area on the map to add or remove it.</p>
-  <p>ZIP codes are Census ZIP Code Tabulation Areas, which closely follow postal ZIP codes. Tracts are smaller, so they fit a radius more tightly, with wider margins of error.</p>
-  <p>The Census combines some languages at this scale. Estimates of what is inside a group apply the mix from the surrounding Census district of roughly 100,000 or more people (table B16001).</p>
-  <p>± is the 90% margin of error, combined with the Census Bureau’s formulas.</p>
-  <p>LEED does not set a catchment size in the credit text we reviewed. Record why you chose yours, and check the wording in your rating system. This is not a USGBC tool.</p>
+  <p>ZIP codes are Census ZIP Code Tabulation Areas, which closely follow postal ZIP codes. Tracts are smaller, so they fit a radius more tightly, with wider margins of error.</p>${state.view === 'lang' ? `
+  <p>Each area on the map takes the color of its most spoken language, or the most spoken after English when English is hidden. The color shows rank only: it can stand for a small share of people. The charts and the 5% check always include English.</p>
+  <p>The Census combines some languages at this scale. Estimates of what is inside a group apply the mix from the surrounding Census district of roughly 100,000 or more people (table B16001).</p>` : ''}
+  <p>± is the 90% margin of error, combined with the Census Bureau’s formulas.</p>${state.view === 'lang' ? `
+  <p>LEED does not set a catchment size in the credit text we reviewed. Record why you chose yours, and check the wording in your rating system. This is not a USGBC tool.</p>` : ''}
   <p>Site searches are sent to <a href="https://photon.komoot.io" target="_blank" rel="noopener">Photon</a> (OpenStreetMap) and the Census geocoder.</p>`;
 
 // ---------- Map ----------
@@ -60,8 +84,8 @@ const ready = new Promise(res => map.on('load', () => {
   const label = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
   for (const s of ['areas', 'catchment', 'pies']) map.addSource(s, { type: 'geojson', data: empty(), ...(s === 'areas' && { promoteId: 'id' }) });
   const on = (a, b) => ['case', ['boolean', ['feature-state', 'on'], false], a, b];
-  map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', minzoom: 7, paint: { 'fill-color': on('#006bff', '#000'), 'fill-opacity': on(0.1, 0) } }, label);
-  map.addLayer({ id: 'area-line', type: 'line', source: 'areas', minzoom: 7, paint: { 'line-color': on('#006bff', '#8f8f8f'), 'line-opacity': on(0.75, 0.35), 'line-width': on(1.5, 0.75) } }, label);
+  map.addLayer({ id: 'area-fill', type: 'fill', source: 'areas', minzoom: 7, paint: { 'fill-color': ['to-color', ['feature-state', 'color'], '#006bff'], 'fill-opacity': on(['coalesce', ['feature-state', 'alpha'], 0.1], 0) } }, label);
+  map.addLayer({ id: 'area-line', type: 'line', source: 'areas', minzoom: 7, paint: { 'line-color': on(['to-color', ['feature-state', 'line'], '#006bff'], '#8f8f8f'), 'line-opacity': on(0.75, 0.35), 'line-width': on(1.5, 0.75) } }, label);
   map.addLayer({ id: 'catch-line', type: 'line', source: 'catchment', paint: { 'line-color': '#171717', 'line-width': 1.75, 'line-dasharray': [3, 2] } });
   map.addLayer({ id: 'pies', type: 'symbol', source: 'pies', layout: {
     'icon-image': ['get', 'icon'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 11, 1, 14, 1.4], 'icon-padding': 1, 'symbol-sort-key': ['-', ['get', 'n']],
@@ -70,16 +94,17 @@ const ready = new Promise(res => map.on('load', () => {
   }, paint: { 'text-color': '#171717', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
   res();
 }));
-function drawPie(p) {
+function drawPie(d) {
+  const { items, ring } = view();
   const size = 72, c = new OffscreenCanvas(size, size), g = c.getContext('2d'), r = size / 2 - 3;
   g.beginPath(); g.arc(size / 2, size / 2, r + 3, 0, 7); g.fillStyle = '#fff'; g.fill();
-  const sum = p.e.reduce((a, b) => a + b, 0);
+  const sum = d.e.reduce((a, b) => a + b, 0);
   let a = -Math.PI / 2;
-  for (const i of RING) {
-    const w = p.e[i] / sum * Math.PI * 2;
+  for (const i of ring) {
+    const w = d.e[i] / sum * Math.PI * 2;
     if (!w) continue;
     g.beginPath(); g.moveTo(size / 2, size / 2); g.arc(size / 2, size / 2, r, a, a + w); g.closePath();
-    g.fillStyle = LANGS[i].color; g.fill();
+    g.fillStyle = items[i].color; g.fill();
     a += w;
   }
   return g.getImageData(0, 0, size, size);
@@ -98,9 +123,9 @@ async function loadCells([w, s, e, n], unit, max = Infinity) {
   if (keys.length > max) return false;
   let added = false;
   await Promise.all(keys.map(k => {
-    if (!cellLoads.has(k)) cellLoads.set(k, getJSON(`data/${k}.json`).then(t => {
+    if (!cellLoads.has(k)) cellLoads.set(k, Promise.all([getJSON(`data/${k}.json`), getJSON(`data/age/${k}.json`)]).then(([t, ages]) => {
       for (const f of topojson.feature(t, t.objects.a).features) if (!store[unit].has(f.properties.id)) {
-        f.bbox = turf.bbox(f); store[unit].set(f.properties.id, f);
+        f.bbox = turf.bbox(f); f.properties.age = ages[f.properties.id]; store[unit].set(f.properties.id, f);
       }
       added = true;
     }).catch(err => { cellLoads.delete(k); throw err; }));
@@ -122,6 +147,13 @@ async function loadView() {
   } catch { failed(); }
 }
 map.on('moveend', loadView);
+
+// The most spoken language in an area, or null when no one speaks one that is being shown
+function topLang(p) {
+  let best = null;
+  LANGS.forEach((l, i) => { if ((i || state.english) && p.e[i] > (best === null ? 0 : p.e[best])) best = i; });
+  return best;
+}
 
 // ---------- Catchment ----------
 const catchment = () => state.mode === 'radius' ? state.site && turf.circle(state.site, state.radius, { units: 'miles', steps: 96 })
@@ -150,7 +182,7 @@ async function update() {
   map.getSource('catchment').setData(shape ?? empty());
   $('results').classList.add('busy');
   try {
-    pumas ??= await getJSON('data/pumas.json');
+    [pumas, usAge] = await Promise.all([once(files, 'pumas', () => getJSON('data/pumas.json')), once(files, 'us', () => getJSON('data/us-age.json'))]);
     if (shape) await loadCells(turf.bbox(shape), unit);
   } catch { if (me === run) { failed(); $('results').classList.remove('busy'); } return; }
   if (me !== run) return;
@@ -158,20 +190,39 @@ async function update() {
   const ids = new Set(shape ? covered(shape) : []);
   for (const [id, want] of state.overrides) want ? ids.add(id) : ids.delete(id);
   state.selected = [...ids].map(id => store[unit].get(id)).filter(Boolean).sort((a, b) => a.properties.id < b.properties.id ? -1 : 1);
-  state.result = state.selected.length ? summarise(state.selected.map(f => f.properties)) : null;
-  paintAreas(); markSelected(); renderResults();
+  paintAreas(); refresh();
   $('results').classList.remove('busy');
+}
+
+// Recount and redraw the current selection for the current view
+function refresh() {
+  state.result = state.selected.length ? summarise(state.selected.map(f => f.properties)) : null;
+  markSelected(); renderResults();
 }
 
 function markSelected() {
   map.removeFeatureState({ source: 'areas' });
-  for (const f of state.selected) map.setFeatureState({ source: 'areas', id: f.properties.id }, { on: true });
+  const { data } = view(), pies = [];
   for (const { properties: p } of state.selected) {
-    const icon = `pie:${state.unit}:${p.id}`;
-    if (p.n > 0 && !map.hasImage(icon)) map.addImage(icon, drawPie(p), { pixelRatio: 2 });
+    const top = state.view === 'lang' ? topLang(p) : null, color = top === null ? null : LANGS[top].color;
+    map.setFeatureState({ source: 'areas', id: p.id }, { on: true,
+      ...(state.view === 'lang' && { color: color ?? '#ffffff', line: color ?? '#8f8f8f', alpha: color ? 0.35 : 0 }) });
+    const d = data(p), icon = `pie:${state.view}:${state.unit}:${p.id}`;
+    if (!d.n) continue;
+    if (!map.hasImage(icon)) map.addImage(icon, drawPie(d), { pixelRatio: 2 });
+    pies.push(turf.point(p.c, { icon, n: d.n, label: state.unit === 'zip' ? p.id : '' }));
   }
-  map.getSource('pies').setData(turf.featureCollection(state.selected.filter(f => f.properties.n > 0).map(({ properties: p }) =>
-    turf.point(p.c, { icon: `pie:${state.unit}:${p.id}`, n: p.n, label: state.unit === 'zip' ? p.id : '' }))));
+  map.getSource('pies').setData(turf.featureCollection(pies));
+  $('legend').innerHTML = legend(); $('legend').hidden = !pies.length;
+}
+
+function legend() {
+  const line = (color, name, n = '') => `<li><span class="sw" style="background:${color}"></span><span>${esc(name)}</span>${n && `<span class="n">${n}</span>`}</li>`;
+  if (state.view === 'age') return `<div class="legend"><p class="legend-title">Age, in pies</p><ul>${AGES.map(a => line(a.color, a.name)).join('')}</ul></div>`;
+  const counts = new Map();
+  for (const { properties: p } of state.selected) if (p.n) { const t = topLang(p); counts.set(t, (counts.get(t) ?? 0) + 1); }
+  return `<div class="legend"><p class="legend-title">${state.english ? 'Top language' : 'Top language after English'}</p><ul>${[...counts].sort((a, b) => (a[0] === null) - (b[0] === null) || b[1] - a[1])
+    .map(([i, n]) => i === null ? line('#fff;box-shadow:inset 0 0 0 1px #8f8f8f', 'None reported', n) : line(LANGS[i].color, LANGS[i].short ?? LANGS[i].name, n)).join('')}</ul></div>`;
 }
 
 // ---------- Maths ----------
@@ -182,14 +233,16 @@ function combineMoe(pairs) {
   for (const [e, m] of pairs) { if (m == null) continue; if (e === 0) zero = Math.max(zero, m); else sq += m * m; }
   return Math.sqrt(sq + zero * zero);
 }
-function summarise(areas) {
+function summarise(props) {
+  const { items, data } = view(), byAge = state.view === 'age', areas = props.map(data);
   const total = areas.reduce((t, a) => t + a.n, 0);
   if (!total) return { total, rows: [] };
   const totalMoe = combineMoe(areas.map(a => [a.n, a.m]));
-  const rows = LANGS.map((lang, i) => {
+  const rows = items.map((lang, i) => {
     const n = areas.reduce((t, a) => t + a.e[i], 0), moe = combineMoe(areas.map(a => [a.e[i], a.o[i]])), p = n / total;
     const under = moe ** 2 - p ** 2 * totalMoe ** 2;
     const share = { i, lang, n, moe, p, pMoe: Math.sqrt(under >= 0 ? under : moe ** 2 + p ** 2 * totalMoe ** 2) / total };
+    if (byAge) return { ...share, us: usAge.e[i] / usAge.n };
     share.over = p > LIMIT;
     share.close = i > 0 && n > 0 && Math.abs(p - LIMIT) <= share.pMoe;
     if (lang.inside && n) {
@@ -204,7 +257,8 @@ function summarise(areas) {
       share.inside = known ? est.map((v, k) => ({ name: lang.inside[k], p: v / known * p })).filter(x => x.p >= 0.0005).sort((a, b) => b.p - a.p) : [];
     }
     return share;
-  }).sort((a, b) => b.p - a.p);
+  });
+  if (!byAge) rows.sort((a, b) => b.p - a.p);
   return { total, rows };
 }
 
@@ -213,18 +267,25 @@ function donut(res) {
   const R = 100, r = 66, sum = res.rows.reduce((t, x) => t + x.n, 0);
   const xy = (rad, a) => `${(104 + rad * Math.sin(a)).toFixed(2)},${(104 - rad * Math.cos(a)).toFixed(2)}`;
   let a = 0, out = '';
-  for (const i of RING) {
+  for (const i of view().ring) {
     const row = res.rows.find(x => x.i === i), w = Math.min(row.n / sum, 0.99999) * Math.PI * 2;
     if (!w) continue;
     const big = w > Math.PI ? 1 : 0;
     out += `<path data-i="${i}" fill="${row.lang.color}" stroke="#fff" stroke-width="${w > 0.06 ? 2 : 0.5}" d="M${xy(R, a)}A${R},${R} 0 ${big} 1 ${xy(R, a + w)}L${xy(r, a + w)}A${r},${r} 0 ${big} 0 ${xy(r, a)}Z"/>`;
     a += w;
   }
-  return `<svg class="donut" viewBox="0 0 208 208" role="img" aria-label="Share of people by language spoken at home. The table that follows has the same figures.">${out}
-    <text class="big" x="104" y="107" text-anchor="middle">${fmt(res.total)}</text><text class="small" x="104" y="125" text-anchor="middle">people aged 5+</text></svg>`;
+  return `<svg class="donut" viewBox="0 0 208 208" role="img" aria-label="${state.view === 'lang' ? 'Share of people by language spoken at home' : 'Share of people by age'}. The table that follows has the same figures.">${out}
+    <text class="big" x="104" y="107" text-anchor="middle">${fmt(res.total)}</text><text class="small" x="104" y="125" text-anchor="middle">${view().base}</text></svg>`;
+}
+
+function ageVerdict(res) {
+  const part = (from, to) => { const x = res.rows.slice(from, to); return [x.reduce((t, r) => t + r.p, 0), x.reduce((t, r) => t + r.us, 0)]; };
+  const [kids, usKids] = part(0, 2), [old, usOld] = part(5, 7);
+  return `<h2>${pct(kids)} are under 18, and ${pct(old)} are 65 or older</h2><p>Across the US, ${pct(usKids)} are under 18 and ${pct(usOld)} are 65 or older.</p>`;
 }
 
 function verdict(res) {
+  if (state.view === 'age') return ageVerdict(res);
   const over = res.rows.filter(x => x.over && x.i), single = over.filter(x => !x.lang.inside), groups = over.filter(x => x.lang.inside);
   const likely = groups.flatMap(g => g.inside.filter(x => x.p > LIMIT).map(x => x.name));
   const names = ['English', ...single.map(x => x.lang.short ?? x.lang.name)];
@@ -241,7 +302,13 @@ function verdict(res) {
   return html;
 }
 
+function ageTable(res) {
+  return `<table><thead><tr><th scope="col">Age</th><th scope="col">Share</th><th scope="col">US</th><th scope="col">People</th></tr></thead><tbody>${res.rows.map(x =>
+    `<tr data-i="${x.i}"><td><div class="lang"><span class="sw" style="background:${x.lang.color}"></span><div>${x.lang.name}</div></div></td><td>${pct(x.p)}<span class="moe">± ${(x.pMoe * 100).toFixed(1)}</span></td><td class="n">${pct(x.us)}</td><td class="n">${fmt(x.n)}</td></tr>`).join('')}</tbody></table>`;
+}
+
 function table(res) {
+  if (state.view === 'age') return ageTable(res);
   const row = x => `<tr data-i="${x.i}" class="${x.over ? 'over' : ''}"><td><div class="lang"><span class="sw" style="background:${x.lang.color}"></span><div>${esc(x.lang.name)}${
     x.inside?.length && x.p >= 0.01 ? `<div class="inside">Est. ${x.inside.slice(0, 3).map(y => `${esc(y.name)} ${pct(y.p)}`).join(', ')}</div>` : ''}</div></div></td><td>${pctExact(x.p)}<span class="moe">± ${(x.pMoe * 100).toFixed(1)}</span></td><td class="n">${fmt(x.n)}</td></tr>`;
   const over = res.rows.filter(x => x.over), under = res.rows.filter(x => !x.over);
@@ -255,14 +322,16 @@ const countText = () => `${state.selected.length} ${UNIT[state.unit][state.selec
 
 function renderResults() {
   const el = $('results'), res = state.result;
+  $('title').textContent = view().title; $('intro').textContent = view().intro; $('method').innerHTML = methodText();
+  $('english-row').hidden = state.view !== 'lang';
   $('mode-hint').textContent = { radius: state.site ? 'Drag the pin to move the site. Click an area to add or remove it.' : 'Search for a site, or click the map to place one.',
     draw: state.drawn ? 'Click an area to add or remove it.' : 'Press and drag on the map to outline your catchment.', pick: 'Zoom in and click areas on the map to add or remove them.' }[state.mode];
   $('radius-row').hidden = state.mode !== 'radius';
   $('redraw').hidden = !(state.mode === 'draw' && state.drawn);
   if (!res) {
     el.innerHTML = state.mode === 'radius' && !state.site
-      ? '<p>Set a catchment to see its languages. <button class="link" id="demo" type="button">Try uptown Charlotte</button></p>' : '<p>No areas selected yet.</p>';
-    $('demo')?.addEventListener('click', () => setSite([-80.8431, 35.2271], 'Uptown Charlotte, NC'));
+      ? `<p>Set a catchment to see its ${state.view === 'lang' ? 'languages' : 'ages'}. <button class="link" id="demo" type="button">Try downtown Raleigh</button></p>` : '<p>No areas selected yet.</p>';
+    $('demo')?.addEventListener('click', () => setSite([-78.6391, 35.7796], 'Downtown Raleigh, NC'));
     return;
   }
   if (!res.total) { el.innerHTML = '<p>The Census counts no residents in this selection. Add a nearby area or widen the catchment.</p>'; return; }
@@ -270,7 +339,7 @@ function renderResults() {
   el.innerHTML = `<div class="verdict">${verdict(res)}</div>${donut(res)}${table(res)}
     <div class="actions"><button class="btn primary" id="print" type="button">Print report</button><button class="btn" id="csv" type="button">Download CSV</button></div>
     <details ${open ? 'open' : ''}><summary>${countText()} included</summary><ul class="areas">${state.selected.map(({ properties: p }) =>
-      `<li><span title="${p.id}">${areaName(p.id)}</span><span>${fmt(p.n)} people</span><button class="link" type="button" data-drop="${p.id}" aria-label="Remove ${areaName(p.id)}">Remove</button></li>`).join('')}</ul></details>`;
+      `<li><span title="${p.id}">${areaName(p.id)}</span><span>${fmt(view().data(p).n)} people</span><button class="link" type="button" data-drop="${p.id}" aria-label="Remove ${areaName(p.id)}">Remove</button></li>`).join('')}</ul></details>`;
   $('print').onclick = printReport; $('csv').onclick = downloadCSV;
 }
 
@@ -281,7 +350,7 @@ $('results').addEventListener('mouseover', e => {
   svg.querySelectorAll('path').forEach(p => { p.style.opacity = i == null || p.dataset.i === i ? 1 : 0.25; });
   const row = i != null && state.result.rows.find(x => x.i === +i);
   svg.querySelector('.big').textContent = row ? pctExact(row.p) : fmt(state.result.total);
-  svg.querySelector('.small').textContent = row ? (row.lang.short ?? row.lang.name).replace(/ or .*/, ' group') : 'people aged 5+';
+  svg.querySelector('.small').textContent = row ? (row.lang.short ?? row.lang.name).replace(/^(.*?),? .*\bor other .*/, '$1 group') : view().base;
 });
 $('results').addEventListener('mouseleave', e => e.target.dispatchEvent(new MouseEvent('mouseover')));
 $('results').addEventListener('click', e => { const id = e.target.dataset?.drop; if (id) toggle(id); });
@@ -298,11 +367,12 @@ async function printReport() {
   map.fitBounds(box, { padding: 40, duration: 0 });
   await new Promise(r => { map.once('idle', r); setTimeout(r, 4000); });
   const res = state.result;
-  $('report').innerHTML = `<div><h2>Signage languages for LEED v5</h2><p class="meta">Accessibility and Inclusion credit. ${new Date().toLocaleDateString('en-US', { dateStyle: 'long' })}</p></div>
-    <p><b>Catchment:</b> ${esc(catchmentText())}. ${countText()}, ${fmt(res.total)} people aged 5 and over.</p>
+  $('report').innerHTML = `<div><h2>${view().report}</h2><p class="meta">${state.view === 'lang' ? 'Accessibility and Inclusion credit. ' : ''}${new Date().toLocaleDateString('en-US', { dateStyle: 'long' })}</p></div>
+    <p><b>Catchment:</b> ${esc(catchmentText())}. ${countText()}, ${fmt(res.total)} ${view().base}.</p>
     <img alt="Map of the catchment" src="${map.getCanvas().toDataURL('image/jpeg', 0.92)}">
+    ${legend()}
     <div class="verdict">${verdict(res)}</div><div class="cols">${donut(res)}${table(res)}</div>
-    <p><b>Areas:</b> ${state.selected.map(f => areaName(f.properties.id)).join(', ')}</p><div class="meta">${$('method').innerHTML}</div>`;
+    <p><b>Areas:</b> ${state.selected.map(f => areaName(f.properties.id)).join(', ')}</p><div class="meta">${methodText()}</div>`;
   await $('report').querySelector('img').decode();
   window.print();
 }
@@ -310,16 +380,16 @@ async function printReport() {
 function csvText() {
   // A leading quote mark stops spreadsheets running searched text as a formula
   const q = v => `"${String(v).replace(/^(?=[=+\-@\t])/, "'").replace(/"/g, '""')}"`;
-  const res = state.result, out = [['Catchment', catchmentText()], ['Areas', countText()], ['People aged 5+', res.total], ['Source', SOURCE], [],
-    ['Language spoken at home', 'People', 'Margin of error (90%)', 'Share %', 'Share margin (points)', 'More than 5%'],
-    ...res.rows.map(x => [x.lang.name, x.n, Math.round(x.moe), (x.p * 100).toFixed(3), (x.pMoe * 100).toFixed(3), x.over ? 'Yes' : 'No']), [],
-    [state.unit === 'zip' ? 'ZIP code' : 'Census tract GEOID', 'People aged 5+', ...LANGS.map(l => l.name)],
-    ...state.selected.map(({ properties: p }) => [p.id, p.n, ...p.e])];
+  const res = state.result, { items, data, base, source, column } = view(), byAge = state.view === 'age', Base = base[0].toUpperCase() + base.slice(1), out = [['Catchment', catchmentText()], ['Areas', countText()], [Base, res.total], ['Source', source], [],
+    [byAge ? column : 'Language spoken at home', 'People', 'Margin of error (90%)', 'Share %', 'Share margin (points)', byAge ? 'US share %' : 'More than 5%'],
+    ...res.rows.map(x => [x.lang.name, x.n, Math.round(x.moe), (x.p * 100).toFixed(3), (x.pMoe * 100).toFixed(3), byAge ? (x.us * 100).toFixed(3) : x.over ? 'Yes' : 'No']), [],
+    [state.unit === 'zip' ? 'ZIP code' : 'Census tract GEOID', Base, ...items.map(l => l.name)],
+    ...state.selected.map(({ properties: p }) => [p.id, data(p).n, ...data(p).e])];
   return '\ufeff' + out.map(r => r.map(q).join(',')).join('\r\n');
 }
 function downloadCSV() {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csvText()], { type: 'text/csv' })); a.download = 'signage-languages.csv'; a.click();
+  a.href = URL.createObjectURL(new Blob([csvText()], { type: 'text/csv' })); a.download = view().file; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
@@ -331,7 +401,7 @@ pin.on('dragend', () => { const p = pin.getLngLat(); setSite([p.lng, p.lat], `${
 function fit() {
   const shape = catchment();
   // Frame the whole areas that are counted, not only the circle
-  if (shape) map.fitBounds(turf.bbox(turf.featureCollection([shape, ...state.selected])), { padding: 50, duration: 900, maxZoom: 15 });
+  if (shape) map.fitBounds(turf.bbox(turf.featureCollection([shape, ...state.selected])), { padding: innerWidth > 800 ? 50 : { top: 24, left: 24, right: 24, bottom: 72 }, duration: 900, maxZoom: 15 });
   else if (state.site) map.flyTo({ center: state.site, zoom: 12, duration: 900 });
 }
 function setSite(pt, label, move = true) {
@@ -349,6 +419,11 @@ function setMode(mode) {
 }
 document.querySelectorAll('[name=mode]').forEach(r => r.addEventListener('change', () => setMode(r.value)));
 document.querySelectorAll('[name=unit]').forEach(r => r.addEventListener('change', () => { state.unit = r.value; state.overrides.clear(); update(); loadView(); }));
+document.querySelectorAll('[name=view]').forEach(r => r.addEventListener('change', async () => {
+  state.view = r.value; document.title = `${view().title} | LEED v5 site tool`;
+  await ready; refresh();
+}));
+$('english').addEventListener('change', async e => { state.english = e.target.checked; await ready; markSelected(); });
 $('redraw').onclick = () => setMode('draw');
 
 let timer;
@@ -405,9 +480,11 @@ map.on('mousemove', e => {
   tip.hidden = !f;
   if (!armed) map.getCanvas().style.cursor = f ? 'pointer' : '';
   if (!f) return;
-  const p = f.properties, top = p.n ? RING.map(i => ({ i, v: p.e[i] / p.n })).filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 4) : [];
-  tip.innerHTML = `<b>${state.unit === 'zip' ? 'ZIP' : 'Tract'} ${areaName(p.id)}</b><div><span>People aged 5+</span><span>${fmt(p.n)}</span></div>${
-    top.map(x => `<div><span><span class="sw" style="background:${LANGS[x.i].color};display:inline-block;margin:0 6px 0 0"></span>${esc(LANGS[x.i].short ?? LANGS[x.i].name)}</span><span>${pct(x.v)}</span></div>`).join('')}`;
+  const p = f.properties, { items, ring, data, base } = view(), d = data(p);
+  let top = d.n ? ring.map(i => ({ i, v: d.e[i] / d.n })) : [];
+  if (state.view === 'lang') top = top.filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 4);
+  tip.innerHTML = `<b>${state.unit === 'zip' ? 'ZIP' : 'Tract'} ${areaName(p.id)}</b><div><span>${base[0].toUpperCase() + base.slice(1)}</span><span>${fmt(d.n)}</span></div>${
+    top.map(x => `<div><span><span class="sw" style="background:${items[x.i].color};display:inline-block;margin:0 6px 0 0"></span>${esc(items[x.i].short ?? items[x.i].name)}</span><span>${pct(x.v)}</span></div>`).join('')}`;
   const w = $('map-wrap').clientWidth, h = $('map-wrap').clientHeight;
   tip.style.left = (e.point.x + 250 > w ? e.point.x - 244 : e.point.x + 14) + 'px';
   tip.style.top = Math.min(e.point.y + 14, h - tip.offsetHeight - 8) + 'px';

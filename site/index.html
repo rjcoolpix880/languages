@@ -6,17 +6,21 @@
 <title>Signage Languages for LEED v5</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23171717'/><path d='M16 16V2a14 14 0 0 1 12.1 21z' fill='%23257de0'/></svg>">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 <script src="vendor/turf.min.js" defer></script>
 <script src="vendor/topojson-client.min.js" defer></script>
-<script src="app.js" type="module"></script>
+<script src="app.js?v=2" type="module"></script>
 </head>
 <body>
 <div id="app">
   <aside id="panel">
     <header>
-      <h1>Signage languages</h1>
-      <p>Find the languages spoken by more than 5% of the people around your site, for the LEED v5 Accessibility and Inclusion credit.</p>
+      <div class="tabs" role="radiogroup" aria-label="View">
+        <label><input type="radio" name="view" value="lang" checked><span>Languages</span></label>
+        <label><input type="radio" name="view" value="age"><span>Age</span></label>
+      </div>
+      <h1 id="title"></h1>
+      <p id="intro"></p>
     </header>
 
     <section id="controls" aria-label="Catchment">
@@ -45,10 +49,12 @@
       <div class="field">
         <span class="label" id="unit-l">Count people by</span>
         <div class="seg" role="radiogroup" aria-labelledby="unit-l">
-          <label><input type="radio" name="unit" value="zip" checked><span>ZIP code</span></label>
-          <label><input type="radio" name="unit" value="tract"><span>Census tract</span></label>
+          <label><input type="radio" name="unit" value="zip"><span>ZIP code</span></label>
+          <label><input type="radio" name="unit" value="tract" checked><span>Census tract</span></label>
         </div>
       </div>
+
+      <label class="switch" id="english-row"><span>Show English in map colors</span><input id="english" type="checkbox" role="switch"></label>
     </section>
 
     <section id="results" aria-live="polite"></section>
@@ -62,6 +68,7 @@
   </aside>
   <main id="map-wrap">
     <div id="map"></div>
+    <div id="legend" hidden></div>
     <div id="map-note" role="status" hidden></div>
     <div id="tip" hidden></div>
   </main>
