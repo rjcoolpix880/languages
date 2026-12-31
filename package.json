@@ -1,0 +1,19 @@
+{
+  "name": "leed-language",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "build-data": "node --max-old-space-size=6000 scripts/build-data.mjs"
+  },
+  "dependencies": {
+    "@turf/turf": "^7.5.1",
+    "geist": "^1.10.0",
+    "maplibre-gl": "^6.23.1",
+    "topojson-client": "^3.1.0"
+  },
+  "devDependencies": {
+    "shapefile": "^0.6.6",
+    "topojson-server": "^3.0.1"
+  }
+}
